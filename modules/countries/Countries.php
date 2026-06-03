@@ -9,13 +9,13 @@ class Countries extends Trongate {
      * Display a paginated list of countries.
      */
     public function manage(): void {
-        $this->_gatekeeper();
+        $this->gatekeeper();
 
         $search_query = $_GET['search_query'] ?? '';
         $search_column = $_GET['search_column'] ?? '';
 
-        $limit = $this->_get_limit();
-        $offset = $this->_get_offset();
+        $limit = $this->get_limit();
+        $offset = $this->get_offset();
         $rows = $this->model->fetch_records($limit, $offset);
         $rows = $this->model->prepare_records_for_display($rows);
 
@@ -23,11 +23,11 @@ class Countries extends Trongate {
             'rows' => $rows,
             'search_query' => $search_query,
             'search_column' => $search_column,
-            'pagination_data' => $this->_get_pagination_data($limit),
+            'pagination_data' => $this->get_pagination_data($limit),
             'view_module' => 'countries',
             'view_file' => 'manage',
             'per_page_options' => $this->per_page_options,
-            'selected_per_page' => $this->_get_selected_per_page()
+            'selected_per_page' => $this->get_selected_per_page()
         ];
 
         $this->templates->admin($data);
@@ -37,12 +37,12 @@ class Countries extends Trongate {
      * Display detailed view of a single country.
      */
     public function show(): void {
-        $this->_gatekeeper();
+        $this->gatekeeper();
 
         $update_id = segment(3, 'int');
 
         if ($update_id === 0) {
-            $this->_not_found();
+            $this->not_found();
             return;
         }
 
@@ -51,7 +51,7 @@ class Countries extends Trongate {
 
         $data['update_id'] = $update_id;
         $data['headline'] = 'Country Details';
-        $data['back_url'] = $this->_get_back_url();
+        $data['back_url'] = $this->get_back_url();
         $data['view_module'] = 'countries';
         $data['view_file'] = 'show';
 
@@ -62,7 +62,7 @@ class Countries extends Trongate {
      * Display the create or update country form.
      */
     public function create(): void {
-        $this->_gatekeeper();
+        $this->gatekeeper();
 
         $update_id = segment(3, 'int');
         $submit = post('submit');
@@ -86,7 +86,7 @@ class Countries extends Trongate {
      * Handle form submission for creating or updating a country.
      */
     public function submit(): void {
-        $this->_gatekeeper();
+        $this->gatekeeper();
 
         $this->validation->set_rules('country_title', 'Country Name', 'required|min_length[2]|max_length[100]');
         $this->validation->set_rules('country_code', 'Country Code', 'required|min_length[2]|max_length[2]');
@@ -115,7 +115,7 @@ class Countries extends Trongate {
      * Display the delete confirmation screen.
      */
     public function confirm_delete(): void {
-        $this->_gatekeeper();
+        $this->gatekeeper();
 
         $update_id = segment(3, 'int');
         $this->model->get_data_from_db($update_id);
@@ -136,7 +136,7 @@ class Countries extends Trongate {
      * Handle confirmed deletion of a country record.
      */
     public function submit_confirm_delete(): void {
-        $this->_gatekeeper();
+        $this->gatekeeper();
 
         $update_id = (int) post('update_id', true);
         $this->db->delete($update_id, 'countries');
@@ -148,7 +148,7 @@ class Countries extends Trongate {
      * Set number of records per page for pagination.
      */
     public function set_per_page(): void {
-        $this->_gatekeeper();
+        $this->gatekeeper();
 
         $selected_index = segment(3, 'int');
 
@@ -164,6 +164,8 @@ class Countries extends Trongate {
      * Render the search modal for the manage page.
      */
     public function search_modal(): void {
+        block_url('countries/search_modal');
+
         $user_level = $this->trongate_tokens->get_user_level();
         if ($user_level !== 'admin') {
             http_response_code(403);
@@ -184,7 +186,7 @@ class Countries extends Trongate {
      * Handle search form submission from the search modal.
      */
     public function submit_search(): void {
-        $this->_gatekeeper();
+        $this->gatekeeper();
 
         $search_query = post('search_query', true);
         $search_column = post('search_column', true);
@@ -206,13 +208,15 @@ class Countries extends Trongate {
     }
 
     // -------------------------------------------------------------------------
-    // Private helpers
+    // Helper methods (protected from URL invocation via block_url())
     // -------------------------------------------------------------------------
 
     /**
      * Ensure only admin-level users can access these methods.
      */
-    private function _gatekeeper(): void {
+    public function gatekeeper(): void {
+        block_url('countries/gatekeeper');
+
         $user_level = $this->trongate_tokens->get_user_level();
         if ($user_level !== 'admin') {
             if (from_trongate_mx() === true) {
@@ -227,11 +231,13 @@ class Countries extends Trongate {
     /**
      * Display 404-style not found page.
      */
-    private function _not_found(): void {
+    public function not_found(): void {
+        block_url('countries/not_found');
+
         $data = [
             'headline' => 'Country Not Found',
             'message' => "The country you're looking for doesn't exist or has been deleted.",
-            'back_url' => $this->_get_back_url(),
+            'back_url' => $this->get_back_url(),
             'back_label' => 'Go Back',
             'view_module' => 'countries',
             'view_file' => 'not_found'
@@ -242,7 +248,9 @@ class Countries extends Trongate {
     /**
      * Generate pagination configuration data.
      */
-    private function _get_pagination_data(int $limit): array {
+    public function get_pagination_data(int $limit): array {
+        block_url('countries/get_pagination_data');
+
         return [
             'total_rows' => $this->model->count_all(),
             'page_num_segment' => 3,
@@ -256,7 +264,9 @@ class Countries extends Trongate {
     /**
      * Determine appropriate back URL for navigation.
      */
-    private function _get_back_url(): string {
+    public function get_back_url(): string {
+        block_url('countries/get_back_url');
+
         $previous_url = previous_url();
         if ($previous_url !== '' && strpos($previous_url, BASE_URL . 'countries/manage') === 0) {
             return $previous_url;
@@ -267,7 +277,9 @@ class Countries extends Trongate {
     /**
      * Get current pagination limit from session.
      */
-    private function _get_limit(): int {
+    public function get_limit(): int {
+        block_url('countries/get_limit');
+
         if (isset($_SESSION['selected_per_page'])) {
             return $this->per_page_options[$_SESSION['selected_per_page']];
         }
@@ -277,15 +289,19 @@ class Countries extends Trongate {
     /**
      * Calculate pagination offset based on page number.
      */
-    private function _get_offset(): int {
+    public function get_offset(): int {
+        block_url('countries/get_offset');
+
         $page_num = segment(3, 'int');
-        return ($page_num > 1) ? ($page_num - 1) * $this->_get_limit() : 0;
+        return ($page_num > 1) ? ($page_num - 1) * $this->get_limit() : 0;
     }
 
     /**
      * Get selected per-page index from session.
      */
-    private function _get_selected_per_page(): int {
+    public function get_selected_per_page(): int {
+        block_url('countries/get_selected_per_page');
+
         return $_SESSION['selected_per_page'] ?? 1;
     }
 
