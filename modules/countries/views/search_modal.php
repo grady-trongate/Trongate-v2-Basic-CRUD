@@ -1,4 +1,14 @@
 <?php
+/**
+ * Search modal form for filtering countries.
+ *
+ * Loaded via MX into a modal when the Search button is clicked.
+ */
+$searchable_columns = [
+    'country_title' => 'Country Title',
+    'country_code' => 'Country Code',
+];
+
 $form_attr = ['id' => 'search-form'];
 echo form_open('countries/submit_search', $form_attr);
 ?>

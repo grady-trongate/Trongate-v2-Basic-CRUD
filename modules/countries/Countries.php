@@ -1,43 +1,188 @@
 <?php
-
+/**
+ * Countries Controller
+ *
+ * Manages country records with full CRUD operations.
+ */
 class Countries extends Trongate {
 
     private int $default_limit = 20;
     private array $per_page_options = [10, 20, 50, 100];
+    
+    /**
+     * Default entry point - redirects to manage page
+     *
+     * @return void
+     */
+    public function index(): void {
+        redirect('countries/manage');
+    }
 
     /**
-     * Display a paginated list of countries.
+     * Display paginated list of countries.
+     *
+     * Shows records in a table with pagination controls. Includes
+     * dropdown for selecting number of records per page.
+     *
+     * @return void
      */
     public function manage(): void {
-        $this->gatekeeper();
+        $this->trongate_security->make_sure_allowed();
 
         $search_query = $_GET['search_query'] ?? '';
         $search_column = $_GET['search_column'] ?? '';
 
+        // Validate column against known searchable columns.
+        $allowed_columns = $this->model->get_searchable_columns();
+        if ($search_column !== '' && !in_array($search_column, $allowed_columns, true)) {
+            $search_column = '';
+        }
+
+        $search_active = ($search_query !== '');
+
+        if ($search_active) {
+            $total_rows = $this->model->count_search_results($search_query, $search_column);
+        } else {
+            $total_rows = $this->model->count_all();
+        }
+        
         $limit = $this->get_limit();
         $offset = $this->get_offset();
-        $rows = $this->model->fetch_records($limit, $offset);
+
+        if ($search_active) {
+            $rows = $this->model->search_records($search_query, $search_column, $limit, $offset);
+        } else {
+            $rows = $this->model->fetch_records($limit, $offset);
+        }
         $rows = $this->model->prepare_records_for_display($rows);
 
         $data = [
             'rows' => $rows,
-            'search_query' => $search_query,
-            'search_column' => $search_column,
-            'pagination_data' => $this->get_pagination_data($limit),
+            'pagination_data' => $this->get_pagination_data($total_rows, $limit, $search_query, $search_column),
             'view_module' => 'countries',
             'view_file' => 'manage',
             'per_page_options' => $this->per_page_options,
             'selected_per_page' => $this->get_selected_per_page()
         ];
 
+        $data['search_query'] = $search_query;
+        $data['search_column'] = $search_column;
+        $data['search_active'] = $search_active;
         $this->templates->admin($data);
     }
 
     /**
+     * Display form for creating or editing a country.
+     *
+     * Shows form with appropriate headline and action URL.
+     * Automatically repopulates form with submitted data on validation errors.
+     *
+     * @return void
+     */
+    public function create(): void {
+        $this->trongate_security->make_sure_allowed();
+
+        $update_id = segment(3, 'int');
+
+        if ((REQUEST_TYPE === 'GET') && ($update_id > 0)) {
+            $data = $this->model->get_data_from_db($update_id);
+        } else {
+            $data = $this->model->get_data_from_post();
+        }
+
+        // Add view-specific data
+        $data['headline'] = ($update_id > 0) ? 'Update Country Record' : 'Create New Country Record';
+        $data['cancel_url'] = ($update_id > 0) ? 'countries/show/'.$update_id : 'countries/manage';
+        $data['form_location'] = 'countries/submit/'.$update_id;
+        $data['view_module'] = 'countries';
+        $data['view_file'] = 'create';
+        $this->templates->admin($data);
+    }
+
+    /**
+     * Handle form submission for creating/updating countries.
+     *
+     * Validates input, converts checkbox data, and saves to database.
+     * Includes automatic CSRF validation and proper checkbox conversion.
+     *
+     * @return void
+     */
+    public function submit(): void {
+        $this->trongate_security->make_sure_allowed();
+
+        $submit = post('submit', true);
+
+        if ($submit === 'Submit') {
+            $this->validation->set_rules('country_title', 'country title', 'required|min_length[2]|max_length[255]');
+            $this->validation->set_rules('country_code', 'country code', 'required|min_length[2]|max_length[2]');
+
+            if ($this->validation->run()) {
+                $update_id = segment(3, 'int');
+                $data = $this->model->get_data_from_post();
+
+                if ($update_id > 0) {
+                    $this->model->update_record($update_id, $data);
+                    $flash_msg = 'Country updated successfully';
+                    $finish_url = 'countries/show/'.$update_id;
+                } else {
+                    $update_id = $this->model->create_new_record($data);
+                    $flash_msg = 'Country created successfully';
+                    $finish_url = 'countries/manage';
+                }
+
+                set_flashdata($flash_msg);
+                redirect($finish_url);
+            } else {
+                $this->create();
+            }
+        } else {
+            redirect('countries/manage');
+        }
+    }
+
+    /**
      * Display detailed view of a single country.
+     *
+     * Shows all details with edit/delete options.
+     * Automatically handles missing records with 404 page.
+     *
+     * @return void
      */
     public function show(): void {
-        $this->gatekeeper();
+        $this->trongate_security->make_sure_allowed();
+
+        $update_id = segment(3, 'int');
+
+        if ($update_id === 0) {
+            redirect('countries/manage');
+        }
+
+        // Fetch record and prepare for display.
+        $data = $this->model->get_data_from_db($update_id, true);
+
+        if ($data === false) {
+            $this->not_found();
+            return;
+        }
+
+        // Add additional view data
+        $data['update_id'] = $update_id;
+        $data['headline'] = 'Country Details';
+        $data['back_url'] = $this->get_back_url();
+        $data['view_module'] = 'countries';
+        $data['view_file'] = 'show';
+        $this->templates->admin($data);
+    }
+
+    /**
+     * Display confirmation page before deleting a country.
+     *
+     * Shows confirmation dialog with details to prevent accidental deletion.
+     *
+     * @return void
+     */
+    public function delete_conf(): void {
+        $this->trongate_security->make_sure_allowed();
 
         $update_id = segment(3, 'int');
 
@@ -46,109 +191,68 @@ class Countries extends Trongate {
             return;
         }
 
-        $data = $this->model->get_data_from_db($update_id);
-        $data = $this->model->prepare_for_display($data);
+        $data = $this->model->get_data_for_edit($update_id);
 
-        $data['update_id'] = $update_id;
-        $data['headline'] = 'Country Details';
-        $data['back_url'] = $this->get_back_url();
-        $data['view_module'] = 'countries';
-        $data['view_file'] = 'show';
-
-        $this->templates->admin($data);
-    }
-
-    /**
-     * Display the create or update country form.
-     */
-    public function create(): void {
-        $this->gatekeeper();
-
-        $update_id = segment(3, 'int');
-        $submit = post('submit');
-
-        if (($update_id === 0) || ($submit === 'Submit')) {
-            $data = $this->model->get_data_from_post();
-        } else {
-            $data = $this->model->get_data_from_db($update_id);
+        if ($data === false) {
+            $this->not_found();
+            return;
         }
 
-        $data['headline'] = ($update_id === 0) ? 'Create Country Record' : 'Update Country Record';
         $data['update_id'] = $update_id;
-        $data['form_location'] = str_replace('/create', '/submit', current_url());
+        $data['headline'] = 'Delete Country Record';
+        $data['cancel_url'] = 'countries/show/'.$update_id;
+        $data['form_location'] = 'countries/submit_delete/'.$update_id;
         $data['view_module'] = 'countries';
-        $data['view_file'] = 'create';
-
+        $data['view_file'] = 'delete_conf';
         $this->templates->admin($data);
     }
 
     /**
-     * Handle form submission for creating or updating a country.
+     * Handle country deletion after confirmation.
+     *
+     * Verifies confirmation and deletes record from database.
+     * Includes safety checks to prevent unauthorized deletion.
+     *
+     * @return void
      */
-    public function submit(): void {
-        $this->gatekeeper();
+    public function submit_delete(): void {
+        $this->trongate_security->make_sure_allowed();
 
-        $this->validation->set_rules('country_title', 'Country Name', 'required|min_length[2]|max_length[100]');
-        $this->validation->set_rules('country_code', 'Country Code', 'required|min_length[2]|max_length[2]');
+        $submit = post('submit', true);
 
-        $result = $this->validation->run();
-
-        if ($result === true) {
-            $data = $this->model->get_data_from_post();
+        if ($submit === 'Yes - Delete Now') {
             $update_id = segment(3, 'int');
 
             if ($update_id === 0) {
-                $this->db->insert($data, 'countries');
-                set_flashdata('The new country record was successfully created.');
-            } else {
-                $this->db->update($update_id, $data, 'countries');
-                set_flashdata('The country record was successfully updated.');
+                redirect('countries/manage');
+                return;
             }
 
+            $record = $this->model->find_by_id($update_id);
+
+            if ($record === false) {
+                redirect('countries/manage');
+                return;
+            }
+
+            $this->model->delete_record($update_id);
+
+            set_flashdata('The record was successfully deleted');
             redirect('countries/manage');
         } else {
-            $this->create();
+            redirect('countries/manage');
         }
-    }
-
-    /**
-     * Display the delete confirmation screen.
-     */
-    public function confirm_delete(): void {
-        $this->gatekeeper();
-
-        $update_id = segment(3, 'int');
-        $this->model->get_data_from_db($update_id);
-
-        $data = [
-            'headline' => 'Delete Country Record',
-            'cancel_url' => BASE_URL . 'countries/show/' . $update_id,
-            'form_location' => str_replace('/confirm_delete', '/submit_confirm_delete', current_url()),
-            'update_id' => $update_id,
-            'view_module' => 'countries',
-            'view_file' => 'confirm_delete'
-        ];
-
-        $this->templates->admin($data);
-    }
-
-    /**
-     * Handle confirmed deletion of a country record.
-     */
-    public function submit_confirm_delete(): void {
-        $this->gatekeeper();
-
-        $update_id = (int) post('update_id', true);
-        $this->db->delete($update_id, 'countries');
-        set_flashdata('The country record was successfully deleted.');
-        redirect('countries/manage');
     }
 
     /**
      * Set number of records per page for pagination.
+     *
+     * Stores user preference in session for consistent pagination across requests.
+     *
+     * @return void
      */
     public function set_per_page(): void {
-        $this->gatekeeper();
+        $this->trongate_security->make_sure_allowed();
 
         $selected_index = segment(3, 'int');
 
@@ -161,82 +265,56 @@ class Countries extends Trongate {
     }
 
     /**
-     * Render the search modal for the manage page.
+     * Generate pagination configuration data.
+     *
+     * @param int    $total_rows    Total number of records
+     * @param int    $limit         Number of records per page
+     * @param string $search_query  The search query string
+     * @param string $search_column The column being searched
+     * @return array Pagination configuration for template
      */
-    public function search_modal(): void {
-        block_url('countries/search_modal');
-
-        $user_level = $this->trongate_tokens->get_user_level();
-        if ($user_level !== 'admin') {
-            http_response_code(403);
-            echo '';
-            die();
+    private function get_pagination_data(int $total_rows, int $limit, string $search_query = '', string $search_column = ''): array {
+        $pagination_query = '';
+        if ($search_query !== '' && $search_column !== '') {
+            $pagination_query = 'search_query=' . urlencode($search_query) . '&search_column=' . urlencode($search_column);
         }
 
-        $searchable_columns = [
-            'country_title' => 'Country Name',
-            'country_code' => 'Country Code',
+        return [
+            'total_rows' => $total_rows,
+            'limit' => $limit,
+            'pagination_root' => 'countries/manage',
+            'pagination_query' => $pagination_query,
+            'record_name_plural' => 'countries',
+            'include_showing_statement' => true
         ];
-
-        $data['searchable_columns'] = $searchable_columns;
-        $this->view('search_modal', $data);
     }
 
     /**
-     * Handle search form submission from the search modal.
+     * Determine appropriate back URL for navigation.
+     *
+     * Uses previous URL if it was the manage page, otherwise defaults to manage.
+     *
+     * @return string URL for back button
      */
-    public function submit_search(): void {
-        $this->gatekeeper();
-
-        $search_query = post('search_query', true);
-        $search_column = post('search_column', true);
-
-        $allowed_columns = ['country_title', 'country_code'];
-        if ($search_column !== '' && !in_array($search_column, $allowed_columns, true)) {
-            $search_column = '';
+    private function get_back_url(): string {
+        $previous_url = previous_url();
+        if ($previous_url !== '' && strpos($previous_url, BASE_URL . 'countries/manage') === 0) {
+            return $previous_url;
         }
-
-        $search_query = trim($search_query);
-        $search_query = preg_replace('/\s+/', ' ', $search_query);
-
-        if (strlen($search_query) < 2) {
-            set_flashdata('Search query must be at least 2 characters');
-            redirect('countries/manage');
-        }
-
-        redirect('countries/manage?search_query=' . urlencode($search_query) . '&search_column=' . urlencode($search_column));
-    }
-
-    // -------------------------------------------------------------------------
-    // Helper methods (protected from URL invocation via block_url())
-    // -------------------------------------------------------------------------
-
-    /**
-     * Ensure only admin-level users can access these methods.
-     */
-    public function gatekeeper(): void {
-        block_url('countries/gatekeeper');
-
-        $user_level = $this->trongate_tokens->get_user_level();
-        if ($user_level !== 'admin') {
-            if (from_trongate_mx() === true) {
-                http_response_code(403);
-                echo '';
-                die();
-            }
-            redirect('login/login');
-        }
+        return BASE_URL . 'countries/manage';
     }
 
     /**
-     * Display 404-style not found page.
+     * Display 404-style not found page for missing countries.
+     *
+     * Shows user-friendly error message with navigation back.
+     *
+     * @return void
      */
-    public function not_found(): void {
-        block_url('countries/not_found');
-
+    private function not_found(): void {
         $data = [
             'headline' => 'Country Not Found',
-            'message' => "The country you're looking for doesn't exist or has been deleted.",
+            'message' => 'The country you\'re looking for doesn\'t exist or has been deleted.',
             'back_url' => $this->get_back_url(),
             'back_label' => 'Go Back',
             'view_module' => 'countries',
@@ -246,40 +324,20 @@ class Countries extends Trongate {
     }
 
     /**
-     * Generate pagination configuration data.
+     * Get selected per-page index from session.
+     *
+     * @return int Index of selected per-page option
      */
-    public function get_pagination_data(int $limit): array {
-        block_url('countries/get_pagination_data');
-
-        return [
-            'total_rows' => $this->model->count_all(),
-            'page_num_segment' => 3,
-            'limit' => $limit,
-            'pagination_root' => 'countries/manage',
-            'record_name_plural' => 'countries',
-            'include_showing_statement' => true
-        ];
-    }
-
-    /**
-     * Determine appropriate back URL for navigation.
-     */
-    public function get_back_url(): string {
-        block_url('countries/get_back_url');
-
-        $previous_url = previous_url();
-        if ($previous_url !== '' && strpos($previous_url, BASE_URL . 'countries/manage') === 0) {
-            return $previous_url;
-        }
-        return BASE_URL . 'countries/manage';
+    private function get_selected_per_page(): int {
+        return $_SESSION['selected_per_page'] ?? 1;
     }
 
     /**
      * Get current pagination limit from session.
+     *
+     * @return int Number of records to display per page
      */
-    public function get_limit(): int {
-        block_url('countries/get_limit');
-
+    private function get_limit(): int {
         if (isset($_SESSION['selected_per_page'])) {
             return $this->per_page_options[$_SESSION['selected_per_page']];
         }
@@ -288,21 +346,60 @@ class Countries extends Trongate {
 
     /**
      * Calculate pagination offset based on page number.
+     *
+     * @return int Database offset for current page
      */
-    public function get_offset(): int {
-        block_url('countries/get_offset');
-
+    private function get_offset(): int {
         $page_num = segment(3, 'int');
         return ($page_num > 1) ? ($page_num - 1) * $this->get_limit() : 0;
     }
 
     /**
-     * Get selected per-page index from session.
+     * Handle search form submission for filtering countries.
+     *
+     * Preprocesses text parameters and triggers custom query filtering.
+     *
+     * @return void
      */
-    public function get_selected_per_page(): int {
-        block_url('countries/get_selected_per_page');
+    public function submit_search(): void {
+        $this->trongate_security->make_sure_allowed();
 
-        return $_SESSION['selected_per_page'] ?? 1;
+        $search_query = post('search_query', true);
+        $search_column = post('search_column', true);
+
+        // Validate column against known searchable columns.
+        $allowed_columns = $this->model->get_searchable_columns();
+        if ($search_column !== '' && !in_array($search_column, $allowed_columns, true)) {
+            $search_column = '';
+        }
+
+        // Preprocess the query
+        $search_query = trim($search_query);
+        $search_query = preg_replace('/\s+/', ' ', $search_query);
+
+        // Validate minimum 2 character length
+        if (strlen($search_query) < 2) {
+            set_flashdata('Search query must be at least 2 characters');
+            redirect('countries/manage');
+        }
+
+        redirect('countries/manage?search_query=' . urlencode($search_query) . '&search_column=' . urlencode($search_column));
     }
+
+    /**
+     * Display the search modal form for filtering countries.
+     *
+     * Renders a form with a search input and a dropdown of searchable columns.
+     *
+     * @return void
+     */
+    public function search_modal(): void {
+        $this->trongate_security->make_sure_allowed();
+
+        $data['view_module'] = 'countries';
+        $data['view_file'] = 'search_modal';
+        $this->view('search_modal', $data);
+    }
+
 
 }
